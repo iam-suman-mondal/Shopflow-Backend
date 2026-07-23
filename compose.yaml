@@ -1,0 +1,158 @@
+networks:
+  microservices-net:
+    driver: bridge
+
+services:
+  # -------------------------------------------------------------
+  # 1. Infrastructure Services
+  # -------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - microservices-net
+
+  zipkin:
+    image: openzipkin/zipkin
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - microservices-net
+
+  # -------------------------------------------------------------
+  # 2. Config Server
+  # -------------------------------------------------------------
+  config-server:
+    build: ./Config-Server
+    container_name: config-server
+    ports:
+      - "8888:8888"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8888/actuator/health | grep UP || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - microservices-net
+
+  # -------------------------------------------------------------
+  # 3. Service Registry (Eureka)
+  # -------------------------------------------------------------
+  service-registry:
+    build: ./Service-Registry
+    container_name: service-registry
+    ports:
+      - "8761:8761"
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+    depends_on:
+      config-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health | grep UP || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - microservices-net
+
+  # -------------------------------------------------------------
+  # 4. Microservices
+  # -------------------------------------------------------------
+  inventory-service:
+    build: ./Inventory-Service
+    environment:
+      - SERVER_PORT=0
+      - EUREKA_INSTANCE_INSTANCEID=inventory-service:$${random.value}
+      - EUREKA_INSTANCE_PREFERIPADDRESS=true
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://service-registry:8761/eureka/
+      - MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+    depends_on:
+      config-server:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+    networks:
+      - microservices-net
+
+  order-service:
+    build: ./Order-Service
+    environment:
+      - SERVER_PORT=0
+      - EUREKA_INSTANCE_INSTANCEID=order-service:$${random.value}
+      - EUREKA_INSTANCE_PREFERIPADDRESS=true
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://service-registry:8761/eureka/
+      - MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+      - SPRING_RABBITMQ_HOST=rabbitmq
+    depends_on:
+      config-server:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+    networks:
+      - microservices-net
+
+  notification-service:
+    build: ./Notification-Service
+    environment:
+      - SERVER_PORT=0
+      - EUREKA_INSTANCE_INSTANCEID=notification-service:$${random.value}
+      - EUREKA_INSTANCE_PREFERIPADDRESS=true
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://service-registry:8761/eureka/
+      - MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+      - SPRING_RABBITMQ_HOST=rabbitmq
+    depends_on:
+      config-server:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+    networks:
+      - microservices-net
+
+  user-service:
+    build: ./User-Service
+    environment:
+      - SERVER_PORT=0
+      - EUREKA_INSTANCE_INSTANCEID=user-service:$${random.value}
+      - EUREKA_INSTANCE_PREFERIPADDRESS=true
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://service-registry:8761/eureka/
+      - MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+    depends_on:
+      config-server:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+    networks:
+      - microservices-net
+
+  # -------------------------------------------------------------
+  # 5. API Gateway
+  # -------------------------------------------------------------
+  api-gateway:
+    build: ./Api-Gateway
+    container_name: api-gateway
+    ports:
+      - "9090:9090"
+    environment:
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888/
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://service-registry:8761/eureka/
+      - MANAGEMENT_TRACING_EXPORT_ZIPKIN_ENDPOINT=http://zipkin:9411/api/v2/spans
+    depends_on:
+      config-server:
+        condition: service_healthy
+      service-registry:
+        condition: service_healthy
+    networks:
+      - microservices-net
